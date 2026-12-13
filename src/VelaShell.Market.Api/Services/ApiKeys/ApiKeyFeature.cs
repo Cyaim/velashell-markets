@@ -68,5 +68,6 @@ public static class ApiKeyFeature
         app.UseRateLimiterOnce();
         app.MapApiKeyManagementEndpoints();
         app.MapPublishEndpoints();
+        app.MapKeyUploadEndpoint();
     }
 }
