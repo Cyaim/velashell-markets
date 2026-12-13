@@ -66,6 +66,7 @@ public static class ApiKeyFeature
             return;
         }
         app.UseRateLimiterOnce();
+        app.MapApiKeyManagementEndpoints();
         app.MapPublishEndpoints();
     }
 }
