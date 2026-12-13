@@ -4,6 +4,7 @@ using VelaShell.Market.Api.Options;
 using VelaShell.Market.Api.Services.ApiKeys;
 using VelaShell.Market.Domain;
 using VelaShell.Market.Infrastructure.Persistence;
+using VelaShell.Market.Infrastructure.Storage;
 
 namespace VelaShell.Market.Api.Endpoints;
 
@@ -27,6 +28,8 @@ public static class PublishEndpoints
         group.MapGet("/plugins", ListPluginsAsync).WithSummary("列出当前密钥范围内且归密钥所有者所有的插件。");
         group.MapGet("/plugins/{id}/versions", ListVersionsAsync).WithSummary("列出指定插件的全部版本(不含检测发现)。");
         group.MapGet("/plugins/{id}/versions/{version}", GetVersionAsync).WithSummary("查看单个版本的检测状态与完整检测报告。");
+        group.MapPost("/plugins/{id}/versions/{version}/withdraw", WithdrawAsync)
+             .WithSummary("撤回一个已发布版本:从正式桶物理删除并回退插件最新版本。");
     }
 
     private static IResult WhoAmI(ClaimsPrincipal user)
@@ -178,5 +181,38 @@ public static class PublishEndpoints
                     })
                 }
         });
+    }
+
+    private static async Task<IResult> WithdrawAsync(
+        string id,
+        string version,
+        ClaimsPrincipal user,
+        MarketDbContext db,
+        PackageStorage storage,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        ApiKeyGrant? grant = ApiKeyGrant.From(user);
+        ApiKeyAccessResult scope = ApiKeyAccess.CheckScope(grant, ApiKeyPermission.Withdraw, id);
+        if (!scope.Allowed)
+        {
+            return ApiKeyAccess.ToHttpResult(scope);
+        }
+
+        Plugin? plugin = await db.Plugins.Find(p => p.Id == id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        ApiKeyAccessResult ownership = ApiKeyAccess.CheckOwnership(grant!, plugin);
+        if (!ownership.Allowed)
+        {
+            return ApiKeyAccess.ToHttpResult(ownership);
+        }
+
+        IResult result = await OwnerEndpoints.WithdrawPublishedAsync(id, version, db, storage, cancellationToken).ConfigureAwait(false);
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent })
+        {
+            loggerFactory.CreateLogger("ApiKeyWithdraw")
+                         .LogInformation("API key {KeyId} withdrew {PluginId} {Version} for owner {Owner}.",
+                             grant!.KeyId, id, version, plugin!.OwnerSubject);
+        }
+        return result;
     }
 }
